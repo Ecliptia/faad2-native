@@ -147,6 +147,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container || null }}
     steps:
+      - name: Install Alpine prerequisites (before checkout for submodules)
+        if: matrix.target == 'linux-x64-musl'
+        run: apk add --no-cache git python3 make g++
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -157,10 +161,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Install Alpine build tools
-        if: matrix.target == 'linux-x64-musl'
-        run: apk add --no-cache python3 make g++
 
       - name: Install dependencies and build prebuild
         run: |
