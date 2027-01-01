@@ -5,7 +5,7 @@
   },
   "targets": [
     {
-      "target_name": "faad2_native",
+      "target_name": "faad2",
       "sources": [
         "native/addon.c",
         "native/decoder.c",

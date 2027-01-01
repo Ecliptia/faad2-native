@@ -4,8 +4,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import FAAD2NativeDecoder, { getCapabilities, getVersion } from '../lib/index.mjs'
-import binding from '../lib/binding.mjs'
+
+const require = createRequire(import.meta.url)
+const binding = require('../lib/load.cjs')()
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const lcFrames = (() => {

@@ -1,0 +1,430 @@
+name: Prebuild & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      - feat/napi-native-port
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish package to npm (requires all checks green)'
+        type: boolean
+        default: false
+
+jobs:
+  sanitizers-linux:
+    name: Linux Sanitizers (ASan & TSan + 100x worker.terminate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      FAAD2_REQUIRE_ALL_FIXTURES: '1'
+      FAAD2_TERMINATE_ITERS: '100'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install build tools & ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 ffmpeg
+
+      - name: Install dependencies (ignore-scripts)
+        run: npm install --ignore-scripts
+
+      - name: Build & run under AddressSanitizer (ASan)
+        run: |
+          npm run build:asan
+          ASAN_LIB=$(gcc -print-file-name=libasan.so)
+          LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:sync
+          LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:async
+          LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:stress
+          LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:worker-stress
+
+      - name: Build & run under ThreadSanitizer (TSan)
+        run: |
+          npm run build:tsan
+          TSAN_LIB=$(gcc -print-file-name=libtsan.so)
+          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" npm run test:async
+          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" npm run test:stress
+          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" npm run test:worker-stress
+
+  prebuild-linux:
+    name: Prebuild (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+            image: node:22-bookworm-slim
+            libc: glibc
+          - target: linux-x64-musl
+            runner: ubuntu-24.04
+            image: node:22-alpine
+            libc: musl
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            image: node:22-bookworm-slim
+            libc: glibc
+          - target: linux-arm64-musl
+            runner: ubuntu-24.04-arm
+            image: node:22-alpine
+            libc: musl
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build, test, strip, and verify inside ${{ matrix.image }}
+        env:
+          TARGET: ${{ matrix.target }}
+          IMAGE: ${{ matrix.image }}
+          LIBC: ${{ matrix.libc }}
+        run: |
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            -e CI=true \
+            -e FAAD2_REQUIRE_ALL_FIXTURES=1 \
+            -e TARGET="$TARGET" \
+            -e LIBC="$LIBC" \
+            "$IMAGE" sh -euc '
+              if [ "$LIBC" = "musl" ]; then
+                apk add --no-cache python3 make g++ binutils ffmpeg
+              else
+                apt-get update
+                apt-get install -y --no-install-recommends build-essential python3 binutils ffmpeg
+              fi
+              npm install --ignore-scripts
+              npm run build
+              npm run test:sync
+              npm run test:async
+              strip --strip-unneeded build/Release/faad2.node
+              if readelf -d build/Release/faad2.node | grep -iq "libnode"; then
+                echo "ERROR: faad2.node depends on libnode!"
+                readelf -d build/Release/faad2.node
+                exit 1
+              fi
+              if [ "$LIBC" = "glibc" ]; then
+                node -e "
+                  const { execSync } = require(\"node:child_process\");
+                  const out = execSync(\"objdump -T build/Release/faad2.node\", { encoding: \"utf8\" });
+                  const matches = [...out.matchAll(/GLIBC_(\d+)\.(\d+)/g)];
+                  let maxMaj = 0, maxMin = 0;
+                  for (const m of matches) {
+                    const maj = Number(m[1]), min = Number(m[2]);
+                    if (maj > maxMaj || (maj === maxMaj && min > maxMin)) { maxMaj = maj; maxMin = min; }
+                  }
+                  console.log(\"Max GLIBC version required:\", maxMaj + \".\" + maxMin);
+                  if (maxMaj > 2 || (maxMaj === 2 && maxMin > 35)) {
+                    throw new Error(\"Binary requires GLIBC_\" + maxMaj + \".\" + maxMin + \" > GLIBC_2.35\");
+                  }
+                "
+              fi
+              mkdir -p "prebuilds/$TARGET"
+              cp build/Release/faad2.node "prebuilds/$TARGET/faad2.node"
+              ls -lh "prebuilds/$TARGET/faad2.node"
+            '
+
+      - name: Upload prebuild artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuild-${{ matrix.target }}
+          path: prebuilds/${{ matrix.target }}/faad2.node
+          if-no-files-found: error
+
+  prebuild-windows:
+    name: Prebuild (win32-x64)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      FAAD2_REQUIRE_ALL_FIXTURES: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install ffmpeg
+        run: choco install ffmpeg -y --no-progress
+
+      - name: Install, build, and test
+        run: |
+          npm install --ignore-scripts
+          npm run build
+          npm run test:sync
+          npm run test:async
+          New-Item -ItemType Directory -Force -Path prebuilds\win32-x64 | Out-Null
+          Copy-Item build\Release\faad2.node prebuilds\win32-x64\faad2.node
+
+      - name: Upload prebuild artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuild-win32-x64
+          path: prebuilds/win32-x64/faad2.node
+          if-no-files-found: error
+
+  prebuild-macos:
+    name: Prebuild (darwin-arm64)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      FAAD2_REQUIRE_ALL_FIXTURES: '1'
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install ffmpeg
+        run: brew install ffmpeg
+
+      - name: Install, build, and test
+        run: |
+          npm install --ignore-scripts
+          npm run build
+          npm run test:sync
+          npm run test:async
+          if otool -L build/Release/faad2.node | grep -iq "libnode"; then
+            echo "ERROR: faad2.node depends on libnode!"
+            otool -L build/Release/faad2.node
+            exit 1
+          fi
+          mkdir -p prebuilds/darwin-arm64
+          cp build/Release/faad2.node prebuilds/darwin-arm64/faad2.node
+
+      - name: Upload prebuild artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prebuild-darwin-arm64
+          path: prebuilds/darwin-arm64/faad2.node
+          if-no-files-found: error
+
+  pack:
+    name: Pack (verify exactly 6 prebuilds)
+    needs: [prebuild-linux, prebuild-windows, prebuild-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download all 6 prebuild artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: prebuild-*
+          path: prebuilds
+
+      - name: Verify exact 6 prebuilds and run npm pack
+        run: |
+          EXPECTED=(
+            "prebuilds/linux-x64/faad2.node"
+            "prebuilds/linux-x64-musl/faad2.node"
+            "prebuilds/linux-arm64/faad2.node"
+            "prebuilds/linux-arm64-musl/faad2.node"
+            "prebuilds/win32-x64/faad2.node"
+            "prebuilds/darwin-arm64/faad2.node"
+          )
+          for p in "${EXPECTED[@]}"; do
+            if [ ! -f "$p" ]; then
+              # download-artifact may strip the prebuild- prefix directory structure
+              BASE="$(basename "$(dirname "$p")")"
+              if [ -f "prebuilds/prebuild-$BASE/faad2.node" ]; then
+                mkdir -p "$(dirname "$p")"
+                mv "prebuilds/prebuild-$BASE/faad2.node" "$p"
+                rmdir "prebuilds/prebuild-$BASE"
+              fi
+            fi
+            test -f "$p" || { echo "MISSING: $p"; exit 1; }
+          done
+          COUNT=$(find prebuilds -name 'faad2.node' | wc -l | tr -d ' ')
+          echo "Found $COUNT prebuild binaries:"
+          find prebuilds -name 'faad2.node' | sort
+          test "$COUNT" -eq 6 || { echo "Expected exactly 6 binaries, got $COUNT"; exit 1; }
+          node scripts/prepare-faad2.mjs
+          TARBALL=$(npm pack --silent)
+          echo "Packed: $TARBALL"
+          mkdir -p dist
+          mv "$TARBALL" dist/package.tgz
+
+      - name: Upload packed tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-package-tgz
+          path: dist/package.tgz
+          if-no-files-found: error
+
+  clean-install-linux:
+    name: Clean install no-compiler (${{ matrix.image }})
+    needs: [pack]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - node:20-bookworm-slim
+          - node:22-bookworm-slim
+          - node:24-bookworm-slim
+          - node:20-alpine
+          - node:22-alpine
+          - node:24-alpine
+    steps:
+      - name: Checkout (fixtures + smoke-test only)
+        uses: actions/checkout@v4
+
+      - name: Download packed tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-package-tgz
+          path: dist
+
+      - name: Install (normal and --ignore-scripts) and verify PCM without compiler
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm \
+            -v "$PWD/dist:/pkg:ro" \
+            -v "$PWD/test/fixtures:/fixtures:ro" \
+            -v "$PWD/scripts/smoke-test.mjs:/smoke-test.mjs:ro" \
+            "$IMAGE" sh -euc '
+              for MODE in normal ignore-scripts; do
+                DIR=$(mktemp -d)
+                cd "$DIR"
+                npm init -y >/dev/null
+                if [ "$MODE" = "ignore-scripts" ]; then
+                  npm install --ignore-scripts /pkg/package.tgz
+                else
+                  npm install /pkg/package.tgz
+                fi
+                node /smoke-test.mjs /fixtures
+                echo "OK ($MODE)"
+                rm -rf "$DIR"
+              done
+            '
+
+  clean-install-native:
+    name: Clean install (${{ matrix.os }})
+    needs: [pack]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout (fixtures + smoke-test only)
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download packed tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-package-tgz
+          path: dist
+
+      - name: Install (normal and --ignore-scripts) and verify PCM (Windows)
+        if: matrix.os == 'windows-latest'
+        run: |
+          $pkg = (Resolve-Path dist\package.tgz).Path
+          $fixtures = (Resolve-Path test\fixtures).Path
+          $smoke = (Resolve-Path scripts\smoke-test.mjs).Path
+          foreach ($mode in @('normal', 'ignore-scripts')) {
+            $tmp = Join-Path $env:TEMP ("faad2-ci-" + [guid]::NewGuid().ToString("N").Substring(0,8))
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+            Push-Location $tmp
+            npm init -y | Out-Null
+            if ($mode -eq 'ignore-scripts') {
+              npm install --ignore-scripts $pkg
+            } else {
+              npm install $pkg
+            }
+            node $smoke $fixtures
+            Pop-Location
+            Remove-Item -Recurse -Force $tmp
+            Write-Host "OK ($mode)"
+          }
+
+      - name: Install (normal and --ignore-scripts) and verify PCM (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          PKG="$PWD/dist/package.tgz"
+          FIXTURES="$PWD/test/fixtures"
+          SMOKE="$PWD/scripts/smoke-test.mjs"
+          for MODE in normal ignore-scripts; do
+            DIR=$(mktemp -d)
+            cd "$DIR"
+            npm init -y >/dev/null
+            if [ "$MODE" = "ignore-scripts" ]; then
+              npm install --ignore-scripts "$PKG"
+            else
+              npm install "$PKG"
+            fi
+            node "$SMOKE" "$FIXTURES"
+            echo "OK ($MODE)"
+            rm -rf "$DIR"
+          done
+
+  publish:
+    name: Publish to npm
+    needs: [sanitizers-linux, pack, clean-install-linux, clean-install-native]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download packed tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: npm-package-tgz
+          path: dist
+
+      - name: Publish tarball to npm
+        run: npm publish dist/package.tgz --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -14,7 +14,7 @@
     }
   },
   "files": [
-    "binding.gyp",
+    "prebuilds/",
     "native/",
     "lib/",
     "scripts/prepare-faad2.mjs",
@@ -22,14 +22,14 @@
     "faad2/libfaad/",
     "faad2/COPYING",
     "faad2/README",
+    "binding.gyp",
     "index.d.ts",
     "LICENSE",
-    "README.md",
-    "prebuilds/"
+    "README.md"
   ],
   "scripts": {
     "prepare:faad2": "node scripts/prepare-faad2.mjs",
-    "install": "node-gyp-build",
+    "install": "node lib/load.cjs || (node scripts/prepare-faad2.mjs && node-gyp rebuild)",
     "build": "node scripts/prepare-faad2.mjs && node-gyp rebuild",
     "build:debug": "node scripts/prepare-faad2.mjs && node-gyp rebuild --debug",
     "build:asan": "node scripts/prepare-faad2.mjs && node-gyp rebuild --enable_asan=1",
@@ -68,7 +68,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "os": [
     "linux",
@@ -79,11 +79,7 @@
     "x64",
     "arm64"
   ],
-  "dependencies": {
-    "node-gyp-build": "^4.8.4"
-  },
   "devDependencies": {
-    "node-gyp": "^13.2.0",
-    "prebuildify": "^6.0.1"
+    "node-gyp": "^13.2.0"
   }
 }
