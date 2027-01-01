@@ -37,6 +37,7 @@
     "test:sync": "node --test test/parity-wasm.test.mjs test/safety.test.mjs test/sample-rates.test.mjs",
     "test:async": "node --test test/async.test.mjs test/worker-threads.test.mjs",
     "test:worker-stress": "node test/worker-terminate-stress.mjs",
+    "test:worker-only": "node test/worker-only-terminate.mjs",
     "test:memory": "node --expose-gc test/memory.test.mjs",
     "test:stress": "node test/sanitizer-stress.mjs",
     "test": "npm run test:sync && npm run test:async && npm run test:memory",

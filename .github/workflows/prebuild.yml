@@ -58,21 +58,30 @@ jobs:
           LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:async
           LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:stress
           LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:worker-stress
+          LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:worker-only
 
   tsan-linux:
-    name: Linux TSan (pure-C harness, 0 suppressions)
+    name: Linux TSan (pure-C harness + Node addon tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      FAAD2_TERMINATE_ITERS: '100'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - name: Install build tools
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install build tools & ffmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential
+          sudo apt-get install -y build-essential python3 ffmpeg
 
       - name: Generate faad.h
         run: |
@@ -90,6 +99,50 @@ jobs:
             test/tsan_harness.c native/thread_pool.c faad2/libfaad/*.c \
             -lm -o build/tsan_harness
           TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" ./build/tsan_harness
+
+      - name: Build Node addon with TSan and run async/worker tests via setarch -R
+        run: |
+          npm install --ignore-scripts
+          npm run build:tsan
+          TSAN_LIB=$(gcc -print-file-name=libtsan.so)
+          run_tsan() {
+            LOG_FILE=$(mktemp)
+            echo "=== TSan: node $* ==="
+            set +e
+            setarch "$(uname -m)" -R env \
+              LD_PRELOAD="$TSAN_LIB" \
+              TSAN_OPTIONS="verbosity=1:halt_on_error=0:exitcode=0" \
+              node "$@" >"$LOG_FILE" 2>&1
+            RC=$?
+            set -e
+            cat "$LOG_FILE"
+            node -e '
+              const fs = require("node:fs");
+              const log = fs.readFileSync(process.argv[1], "utf8");
+              const rc = Number(process.argv[2]);
+              if (rc !== 0) {
+                console.error("TSan test command failed with exit code " + rc);
+                process.exit(1);
+              }
+              if (!/ThreadSanitizer/i.test(log)) {
+                console.error("TSan did not appear to initialize (no ThreadSanitizer output in log)");
+                process.exit(1);
+              }
+              const blocks = log.split(/==================/).filter((b) => /WARNING: ThreadSanitizer:/.test(b));
+              const bad = blocks.filter((b) => /faad2\.node|\/native\/|\/libfaad\//.test(b));
+              console.log("TSan report blocks total=" + blocks.length + " referencing_faad2=" + bad.length);
+              if (bad.length > 0) {
+                console.error("TSan detected race(s) inside faad2.node / native / libfaad!");
+                for (const b of bad) console.error(b);
+                process.exit(1);
+              }
+            ' "$LOG_FILE" "$RC"
+            rm -f "$LOG_FILE"
+          }
+          run_tsan test/async.test.mjs
+          run_tsan test/worker-threads.test.mjs
+          run_tsan test/worker-terminate-stress.mjs
+          run_tsan test/worker-only-terminate.mjs
 
   prebuild-linux:
     name: Prebuild (${{ matrix.target }})
@@ -145,6 +198,8 @@ jobs:
               npm run build
               npm run test:sync
               npm run test:async
+              npm run test:memory
+              npm run test:worker-only
               strip --strip-unneeded build/Release/faad2.node
               if readelf -d build/Release/faad2.node | grep -iq "libnode"; then
                 echo "ERROR: faad2.node depends on libnode!"
@@ -207,6 +262,7 @@ jobs:
           npm run build
           npm run test:sync
           npm run test:async
+          npm run test:worker-only
           New-Item -ItemType Directory -Force -Path prebuilds\win32-x64 | Out-Null
           Copy-Item build\Release\faad2.node prebuilds\win32-x64\faad2.node
 
@@ -246,6 +302,7 @@ jobs:
           npm run build
           npm run test:sync
           npm run test:async
+          npm run test:worker-only
           if otool -L build/Release/faad2.node | grep -iq "libnode"; then
             echo "ERROR: faad2.node depends on libnode!"
             otool -L build/Release/faad2.node
