@@ -5,7 +5,7 @@ on:
     tags:
       - 'v*'
     branches:
-      - feat/napi-native-port
+      - main
     paths-ignore:
       - '**/*.md'
   pull_request:
@@ -234,13 +234,24 @@ jobs:
           if-no-files-found: error
 
   prebuild-windows:
-    name: Prebuild (win32-x64)
+    name: Prebuild (${{ matrix.target }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win32-x64
+            runner: windows-latest
+            arch: x64
+          - target: win32-arm64
+            runner: windows-11-arm
+            arch: arm64
     env:
       CI: 'true'
       FAAD2_REQUIRE_ALL_FIXTURES: '1'
+      TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -251,6 +262,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          architecture: ${{ matrix.arch }}
 
       - name: Install ffmpeg
         run: choco install ffmpeg -y --no-progress
@@ -262,25 +274,36 @@ jobs:
           npm run test:sync
           npm run test:async
           npm run test:worker-only
-          New-Item -ItemType Directory -Force -Path prebuilds\win32-x64 | Out-Null
-          Copy-Item build\Release\faad2.node prebuilds\win32-x64\faad2.node
+          New-Item -ItemType Directory -Force -Path "prebuilds\$env:TARGET" | Out-Null
+          Copy-Item build\Release\faad2.node "prebuilds\$env:TARGET\faad2.node"
 
       - name: Upload prebuild artifact
         uses: actions/upload-artifact@v4
         with:
-          name: prebuild-win32-x64
-          path: prebuilds/win32-x64/faad2.node
+          name: prebuild-${{ matrix.target }}
+          path: prebuilds/${{ matrix.target }}/faad2.node
           if-no-files-found: error
 
   prebuild-macos:
-    name: Prebuild (darwin-arm64)
+    name: Prebuild (${{ matrix.target }})
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+            arch: arm64
+          - target: darwin-x64
+            runner: macos-15-intel
+            arch: x64
     env:
       CI: 'true'
       FAAD2_REQUIRE_ALL_FIXTURES: '1'
       MACOSX_DEPLOYMENT_TARGET: '11.0'
+      TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -291,6 +314,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          architecture: ${{ matrix.arch }}
 
       - name: Install ffmpeg
         run: brew install ffmpeg
@@ -307,18 +331,18 @@ jobs:
             otool -L build/Release/faad2.node
             exit 1
           fi
-          mkdir -p prebuilds/darwin-arm64
-          cp build/Release/faad2.node prebuilds/darwin-arm64/faad2.node
+          mkdir -p "prebuilds/$TARGET"
+          cp build/Release/faad2.node "prebuilds/$TARGET/faad2.node"
 
       - name: Upload prebuild artifact
         uses: actions/upload-artifact@v4
         with:
-          name: prebuild-darwin-arm64
-          path: prebuilds/darwin-arm64/faad2.node
+          name: prebuild-${{ matrix.target }}
+          path: prebuilds/${{ matrix.target }}/faad2.node
           if-no-files-found: error
 
   pack:
-    name: Pack (verify exactly 6 prebuilds)
+    name: Pack (verify exactly 8 prebuilds)
     needs: [prebuild-linux, prebuild-windows, prebuild-macos]
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
@@ -334,13 +358,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Download all 6 prebuild artifacts
+      - name: Download all 8 prebuild artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: prebuild-*
           path: prebuilds
 
-      - name: Verify exact 6 prebuilds and run npm pack
+      - name: Verify exact 8 prebuilds and run npm pack
         run: |
           EXPECTED=(
             "prebuilds/linux-x64/faad2.node"
@@ -348,7 +372,9 @@ jobs:
             "prebuilds/linux-arm64/faad2.node"
             "prebuilds/linux-arm64-musl/faad2.node"
             "prebuilds/win32-x64/faad2.node"
+            "prebuilds/win32-arm64/faad2.node"
             "prebuilds/darwin-arm64/faad2.node"
+            "prebuilds/darwin-x64/faad2.node"
           )
           for p in "${EXPECTED[@]}"; do
             if [ ! -f "$p" ]; then
@@ -364,7 +390,7 @@ jobs:
           COUNT=$(find prebuilds -name 'faad2.node' | wc -l | tr -d ' ')
           echo "Found $COUNT prebuild binaries:"
           find prebuilds -name 'faad2.node' | sort
-          test "$COUNT" -eq 6 || { echo "Expected exactly 6 binaries, got $COUNT"; exit 1; }
+          test "$COUNT" -eq 8 || { echo "Expected exactly 8 binaries, got $COUNT"; exit 1; }
           node scripts/prepare-faad2.mjs
           TARBALL=$(npm pack --silent)
           echo "Packed: $TARBALL"
@@ -429,14 +455,30 @@ jobs:
             '
 
   clean-install-native:
-    name: Clean install (${{ matrix.os }})
+    name: Clean install (${{ matrix.target }})
     needs: [pack]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        include:
+          - target: win32-x64
+            os: windows-latest
+            arch: x64
+            family: windows
+          - target: win32-arm64
+            os: windows-11-arm
+            arch: arm64
+            family: windows
+          - target: darwin-arm64
+            os: macos-15
+            arch: arm64
+            family: macos
+          - target: darwin-x64
+            os: macos-15-intel
+            arch: x64
+            family: macos
     steps:
       - name: Checkout (fixtures + smoke-test only)
         uses: actions/checkout@v4
@@ -445,6 +487,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          architecture: ${{ matrix.arch }}
 
       - name: Download packed tarball
         uses: actions/download-artifact@v4
@@ -453,7 +496,7 @@ jobs:
           path: dist
 
       - name: Install (normal and --ignore-scripts) and verify PCM (Windows)
-        if: matrix.os == 'windows-latest'
+        if: matrix.family == 'windows'
         run: |
           $pkg = (Resolve-Path dist\package.tgz).Path
           $fixtures = (Resolve-Path test\fixtures).Path
@@ -476,7 +519,7 @@ jobs:
           }
 
       - name: Install (normal and --ignore-scripts) and verify PCM (macOS)
-        if: matrix.os == 'macos-15'
+        if: matrix.family == 'macos'
         run: |
           PKG="$PWD/dist/package.tgz"
           FIXTURES="$PWD/test/fixtures"
