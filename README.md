@@ -11,7 +11,7 @@ Addon nativo N-API em C do decoder AAC **FAAD2 2.11.4** para Node.js — substit
 | Thread de execução | Event loop (JS) | Síncrono ou pool nativo próprio (`decodeAsync`) |
 | Taxas suportadas | 9 taxas (11.025/12/24 kHz viravam `0`) | Todas as taxas informadas pelo FAAD2 |
 | AAC-LC mono | Estouro da pilha de 64 KB do WASM no caminho de PS | Corrigido (stack nativa / 2 MB nas workers) e `ch=1` no FAAD2 2.11.4 |
-| Dependências de runtime | `mp4box` | Apenas `node-gyp-build` |
+| Dependências de runtime | `mp4box` | Nenhuma (zero deps) |
 | HE-AAC v1 44.1 kHz (600 frames) | `248.3 µs/frame` (`4.027 f/s`) | `182.8 µs/frame` sync / **`81.1 µs/frame` (`12.330 f/s`)** em 4 decoders async |
 
 ## Instalação
@@ -20,7 +20,7 @@ Addon nativo N-API em C do decoder AAC **FAAD2 2.11.4** para Node.js — substit
 npm install @ecliptia/faad2-native
 ```
 
-O pacote carrega binários pré-compilados via `node-gyp-build` (quando disponíveis em `prebuilds/`) e faz fallback automático para compilação local com `node-gyp` usando o código-fonte do FAAD2 já embutido no pacote npm.
+O pacote carrega binários pré-compilados via [lib/load.cjs](lib/load.cjs) em `prebuilds/<platform>-<arch>[-musl]/faad2.node` (8 targets: `linux-x64`, `linux-x64-musl`, `linux-arm64`, `linux-arm64-musl`, `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`) e faz fallback automático para compilação local com `node-gyp rebuild` usando o código-fonte do FAAD2 2.11.4 já embutido no pacote npm.
 
 ## Uso (drop-in do `@ecliptia/faad2-wasm`)
 
@@ -80,8 +80,8 @@ npm run bench         # benchmark WASM vs native sync vs native async
 
 ## Status de validação
 
-- **Validado localmente (Windows x64, Node v26.13.0, MSVC VS 2026 BuildTools):** paridade bit-exata (`0.0`) em AAC-LC 44.1/48 kHz estéreo, HE-AAC v1 44.1 kHz estéreo, ADTS 9B com CRC, `decodeInt16` (`maxDiff=0`), `decodePlanar`, isolamento mono/corrompido/truncado, taxas 11.025/12/24 kHz, `decodeAsync`, `worker_threads` (incluindo `terminate()` mid-flight), estabilidade de memória e `npm pack` + `npm install` limpo.
-- **Pendente no CI Linux (obrigatório antes de publicar):** execução de **ASan** e **TSan**, geração/validação das fixtures **HE-AAC v2, v1 mono e v1 48 kHz** via `fdkaac` ([scripts/generate-heaac-fixtures.sh](scripts/generate-heaac-fixtures.sh)) e geração dos prebuilds em [.github/workflows/ci.yml](.github/workflows/ci.yml).
+- **Validado no CI (`.github/workflows/prebuild.yml`):** **ASan** (incluindo `100× worker.terminate`), **TSan** (harness C puro + testes do addon Node via `setarch -R`), fixtures reais `fdkaac` de **HE-AAC v1/v2**, geração dos **8 prebuilds** (`linux-x64`, `linux-x64-musl`, `linux-arm64`, `linux-arm64-musl`, `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`), `pack` e **instalação limpa sem compilador** (Node 20/22/24 em Debian/Alpine, Windows x64/arm64 e macOS x64).
+- **Validado localmente (Windows x64, Node v26.13.0, MSVC VS 2026 BuildTools):** paridade bit-exata (`0.0`) em AAC-LC 44.1/48 kHz estéreo, HE-AAC v1 44.1/48 kHz estéreo, ADTS 9B com CRC, `decodeInt16` (`maxDiff=0`), `decodePlanar`, isolamento mono/corrompido/truncado, taxas 11.025/12/24 kHz, `decodeAsync`, `worker_threads` (incluindo `terminate()` mid-flight) e estabilidade de memória.
 
 ## Licença
 

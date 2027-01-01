@@ -1,6 +1,6 @@
 {
   "name": "@ecliptia/faad2-native",
-  "version": "2.11.4-ecliptia.1",
+  "version": "1.0.0",
   "description": "Native N-API FAAD2 AAC decoder for Node.js (port of @ecliptia/faad2-wasm)",
   "type": "module",
   "main": "./lib/index.cjs",
@@ -45,7 +45,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ecliptia/faad2-wasm.git"
+    "url": "git+https://github.com/Ecliptia/faad2-native.git"
+  },
+  "homepage": "https://github.com/Ecliptia/faad2-native#readme",
+  "bugs": {
+    "url": "https://github.com/Ecliptia/faad2-native/issues"
   },
   "author": "Jonas Ohrstrom <ohrstrom@gmail.com>",
   "contributors": [
