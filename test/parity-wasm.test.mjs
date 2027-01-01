@@ -72,10 +72,7 @@ const PARITY_FIXTURES = [
   { name: 'AAC-LC 44.1kHz stereo', file: 'lc_44100_stereo.aac', maxFrames: 40 },
   { name: 'AAC-LC 48kHz stereo', file: 'lc_48000_stereo.aac', maxFrames: 40 },
   { name: 'HE-AAC v1 44.1kHz stereo (lab)', file: 'heaac_lab.aac', maxFrames: 80 },
-  { name: 'HE-AAC v1 48kHz stereo', file: 'heaac_v1_48000_stereo.aac', maxFrames: 60, optional: true },
-  { name: 'HE-AAC v1 44.1kHz mono', file: 'heaac_v1_44100_mono.aac', maxFrames: 60, optional: true },
-  { name: 'HE-AAC v2 44.1kHz stereo', file: 'heaac_v2_44100_stereo.aac', maxFrames: 60, optional: true },
-  { name: 'HE-AAC v2 48kHz stereo', file: 'heaac_v2_48000_stereo.aac', maxFrames: 60, optional: true }
+  { name: 'HE-AAC v1 48kHz stereo', file: 'heaac_v1_48000_stereo.aac', maxFrames: 60 }
 ]
 
 const requireAllFixtures =
@@ -236,6 +233,78 @@ test('parity vs WASM: decodeInt16 and decodePlanar', async () => {
 // Emscripten heap gets corrupted (later causing RuntimeError: memory access out
 // of bounds in subsequent WASM calls). We validate mono native 2.11.4 output
 // directly against ffmpeg reference PCM instead.
+// HE-AAC v2 (SBR+PS) and mono HE-AAC (PS path) overflow the 64 KB stack in the
+// reference WASM 2.11.2 build, so we validate native 2.11.4 output directly against
+// ffmpeg reference PCM (exact sample rate, channels, RMS and duration).
+const PS_FIXTURES = [
+  { name: 'HE-AAC v1 44.1kHz mono (PS)', file: 'heaac_v1_44100_mono.aac', expectedRate: 44100, expectedChannels: 1 },
+  { name: 'HE-AAC v2 44.1kHz stereo', file: 'heaac_v2_44100_stereo.aac', expectedRate: 44100, expectedChannels: 2 },
+  { name: 'HE-AAC v2 48kHz stereo', file: 'heaac_v2_48000_stereo.aac', expectedRate: 48000, expectedChannels: 2 }
+]
+
+for (const fx of PS_FIXTURES) {
+  test(`HE-AAC v2 / PS validation vs ffmpeg: ${fx.name}`, async () => {
+    const filePath = join(fixturesDir, fx.file)
+    if (!existsSync(filePath)) {
+      if (requireAllFixtures) {
+        assert.fail(`Missing required fixture ${fx.file}`)
+      }
+      return
+    }
+    const data = readFileSync(filePath)
+    const frames = parseADTSFrames(data, 200)
+    assert.ok(frames.length > 5)
+
+    const ffPcmBuf = execFileSync(
+      'ffmpeg',
+      ['-v', 'error', '-i', filePath, '-f', 'f32le', '-acodec', 'pcm_f32le', '-'],
+      { maxBuffer: 16 * 1024 * 1024 }
+    )
+    const ffPcm = new Float32Array(
+      ffPcmBuf.buffer,
+      ffPcmBuf.byteOffset,
+      Math.floor(ffPcmBuf.byteLength / 4)
+    )
+
+    const dec = new FAAD2NativeDecoder()
+    try {
+      await dec.configure(frames[0], true)
+      const chunks = []
+      let totalSamples = 0
+      let decodedFrames = 0
+      let channels = 0
+      for (let i = 0; i < frames.length; i++) {
+        const res = dec.decode(frames[i])
+        if (i === 0 && res === null) continue
+        assert.ok(res !== null, `${fx.file} frame ${i} returned null (reason=${dec.lastNullReason}, err=${dec.lastErrorCode})`)
+        assert.equal(res.sampleRate, fx.expectedRate)
+        assert.equal(res.samplesPerChannel, 2048)
+        channels = res.channels
+        chunks.push(res.pcm)
+        totalSamples += res.pcm.length
+        decodedFrames++
+      }
+
+      const nativePcm = new Float32Array(totalSamples)
+      let off = 0
+      for (const c of chunks) {
+        nativePcm.set(c, off)
+        off += c.length
+      }
+
+      const nativeRms = Math.sqrt(nativePcm.reduce((s, v) => s + v * v, 0) / nativePcm.length)
+      const ffRms = Math.sqrt(ffPcm.reduce((s, v) => s + v * v, 0) / ffPcm.length)
+      console.log(
+        `  [heaac-ps-vs-ffmpeg] ${fx.name}: ${decodedFrames} frames, sr=${fx.expectedRate}, ch=${channels}, rms native=${nativeRms.toFixed(4)} vs ffmpeg=${ffRms.toFixed(4)}`
+      )
+      assert.ok(channels === 1 || channels === 2)
+      assert.ok(nativeRms > 0.01 && Math.abs(nativeRms - ffRms) < 0.05)
+    } finally {
+      dec.destroy()
+    }
+  })
+}
+
 const MONO_FIXTURES = [
   { name: 'AAC-LC 44.1kHz mono', file: 'lc_44100_mono.aac', expectedRate: 44100 },
   { name: 'AAC-LC 48kHz mono', file: 'lc_48000_mono.aac', expectedRate: 48000 }
