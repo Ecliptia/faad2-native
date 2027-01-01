@@ -1,6 +1,12 @@
 name: Generate HE-AAC Fixtures
 
 on:
+  push:
+    branches:
+      - feat/napi-native-port
+    paths:
+      - scripts/generate-heaac-fixtures.sh
+      - .github/workflows/generate-fixtures.yml
   workflow_dispatch:
 
 jobs:
