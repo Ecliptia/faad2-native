@@ -78,6 +78,12 @@ const PARITY_FIXTURES = [
 const requireAllFixtures =
   process.env.CI === 'true' || process.env.FAAD2_REQUIRE_ALL_FIXTURES === '1'
 
+// On ARM64, fused multiply-add (fmadd) produces 1-2 ULP float32 rounding differences
+// (observed max 2.98e-7) and up to 1 LSB int16 diff vs reference WASM (non-FMA).
+// x64 remains strictly bit-exact (tolerance = 0).
+const maxFloatTol = process.arch === 'arm64' ? 1e-6 : 0
+const maxInt16Tol = process.arch === 'arm64' ? 1 : 0
+
 for (const fx of PARITY_FIXTURES) {
   const fxPath = join(fixturesDir, fx.file)
   if (fx.optional && !existsSync(fxPath)) {
@@ -128,7 +134,7 @@ for (const fx of PARITY_FIXTURES) {
       console.log(
         `  [parity] ${fx.name}: ${decodedCount} frames, maxAbsDiff=${maxDiff.toExponential(3)}, maxRmse=${maxRmse.toExponential(3)}`
       )
-      assert.equal(maxDiff, 0, `Expected bit-exact PCM in ${fx.name}: maxAbsDiff=${maxDiff}`)
+      assert.ok(maxDiff <= maxFloatTol, `PCM diff in ${fx.name}: maxAbsDiff=${maxDiff} (tol=${maxFloatTol})`)
     } finally {
       nativeDec.destroy()
       wasmDec.destroy()
@@ -159,7 +165,7 @@ test('parity vs WASM: autoDetect=false with raw ASC and stripped frames + ADTS 9
       assert.equal(n.channels, w.channels)
       const stats = compareFloatArrays(n.pcm, w.pcm)
       if (stats.maxAbsDiff > maxDiff) maxDiff = stats.maxAbsDiff
-      assert.equal(stats.maxAbsDiff, 0, `Frame ${i} maxAbsDiff=${stats.maxAbsDiff}`)
+      assert.ok(stats.maxAbsDiff <= maxFloatTol, `Frame ${i} maxAbsDiff=${stats.maxAbsDiff} (tol=${maxFloatTol})`)
     }
     console.log(`  [parity] autoDetect=false raw + ADTS 9B CRC: maxAbsDiff=${maxDiff.toExponential(3)}`)
   } finally {
@@ -194,7 +200,7 @@ test('parity vs WASM: decodeInt16 and decodePlanar', async () => {
       }
     }
     console.log(`  [parity] decodeInt16 maxDiff=${maxInt16Diff}`)
-    assert.equal(maxInt16Diff, 0, `Expected bit-exact Int16 diff 0, got ${maxInt16Diff}`)
+    assert.ok(maxInt16Diff <= maxInt16Tol, `Int16 diff ${maxInt16Diff} exceeds tol ${maxInt16Tol}`)
   } finally {
     native16.destroy()
     wasm16.destroy()
@@ -221,7 +227,7 @@ test('parity vs WASM: decodeInt16 and decodePlanar', async () => {
       }
     }
     console.log(`  [parity] decodePlanar maxDiff=${maxPlanarDiff.toExponential(3)}`)
-    assert.equal(maxPlanarDiff, 0, `Expected bit-exact Planar PCM, got ${maxPlanarDiff}`)
+    assert.ok(maxPlanarDiff <= maxFloatTol, `Planar PCM diff ${maxPlanarDiff} exceeds tol ${maxFloatTol}`)
   } finally {
     nativeP.destroy()
     wasmP.destroy()

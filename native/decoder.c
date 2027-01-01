@@ -207,7 +207,9 @@ napi_status faad2_decoder_configure_js(
 
   unsigned long samplerate = 0;
   unsigned char channels = 0;
-  if (NeAACDecInit2(h, dec->scratch_buf, (unsigned long)asc_len, &samplerate, &channels) < 0) {
+  /* Cast to int8_t because char is unsigned on ARM64 (aarch64), where -1 becomes 255. */
+  int8_t init_rc = (int8_t)NeAACDecInit2(h, dec->scratch_buf, (unsigned long)asc_len, &samplerate, &channels);
+  if (init_rc < 0) {
     NeAACDecClose(h);
     faad2_mutex_unlock(&dec->lock);
     napi_throw_error(env, NULL, "Failed to initialize FAAD2 decoder");

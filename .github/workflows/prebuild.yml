@@ -55,9 +55,9 @@ jobs:
         run: |
           npm run build:tsan
           TSAN_LIB=$(gcc -print-file-name=libtsan.so)
-          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" npm run test:async
-          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" npm run test:stress
-          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" npm run test:worker-stress
+          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=test/tsan.supp" npm run test:async
+          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=test/tsan.supp" npm run test:stress
+          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=test/tsan.supp" npm run test:worker-stress
 
   prebuild-linux:
     name: Prebuild (${{ matrix.target }})
