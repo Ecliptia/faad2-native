@@ -1,0 +1,90 @@
+{
+  "name": "@ecliptia/faad2-native",
+  "version": "1.0.0",
+  "description": "Native N-API FAAD2 AAC decoder for Node.js (port of @ecliptia/faad2-wasm)",
+  "type": "module",
+  "main": "./lib/index.cjs",
+  "module": "./lib/index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./lib/index.mjs",
+      "require": "./lib/index.cjs"
+    }
+  },
+  "files": [
+    "prebuilds/",
+    "native/",
+    "lib/",
+    "scripts/prepare-faad2.mjs",
+    "faad2/include/",
+    "faad2/libfaad/",
+    "faad2/COPYING",
+    "faad2/README",
+    "binding.gyp",
+    "index.d.ts",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "prepare:faad2": "node scripts/prepare-faad2.mjs",
+    "install": "node lib/load.cjs || (node scripts/prepare-faad2.mjs && node-gyp rebuild)",
+    "build": "node scripts/prepare-faad2.mjs && node-gyp rebuild",
+    "build:debug": "node scripts/prepare-faad2.mjs && node-gyp rebuild --debug",
+    "build:asan": "node scripts/prepare-faad2.mjs && node-gyp rebuild --enable_asan=1",
+    "build:tsan": "node scripts/prepare-faad2.mjs && node-gyp rebuild --enable_tsan=1",
+    "test:sync": "node --test test/parity-wasm.test.mjs test/safety.test.mjs test/sample-rates.test.mjs",
+    "test:async": "node --test test/async.test.mjs test/worker-threads.test.mjs",
+    "test:worker-stress": "node test/worker-terminate-stress.mjs",
+    "test:worker-only": "node test/worker-only-terminate.mjs",
+    "test:memory": "node --expose-gc test/memory.test.mjs",
+    "test:stress": "node test/sanitizer-stress.mjs",
+    "test": "npm run test:sync && npm run test:async && npm run test:memory",
+    "bench": "node bench/benchmark.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ecliptia/faad2-native.git"
+  },
+  "homepage": "https://github.com/Ecliptia/faad2-native#readme",
+  "bugs": {
+    "url": "https://github.com/Ecliptia/faad2-native/issues"
+  },
+  "author": "Jonas Ohrstrom <ohrstrom@gmail.com>",
+  "contributors": [
+    "Ecliptia Team (Windows support, Node.js enhancements, N-API port)"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "aac",
+    "audio",
+    "decoder",
+    "faad2",
+    "native",
+    "n-api",
+    "napi",
+    "audio-decoding",
+    "nodejs",
+    "adts",
+    "he-aac"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "devDependencies": {
+    "node-gyp": "^13.2.0"
+  }
+}

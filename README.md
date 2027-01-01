@@ -1,808 +1,92 @@
-# FAAD2 WASM Bindings
+# @ecliptia/faad2-native
 
-This project provides WebAssembly (WASM) bindings for the FAAD2 AAC decoder, enabling AAC audio decoding in both web browsers and Node.js applications. 
+Addon nativo N-API em C do decoder AAC **FAAD2 2.11.4** para Node.js — substituto drop-in do `@ecliptia/faad2-wasm`, com decodificação **síncrona** e **assíncrona em threads nativas** (`decodeAsync`), sem travar o event loop e sem depender do threadpool da libuv.
 
-**Fork Information:**
-- Original project: [ohrstrom/faad2-wasm](https://github.com/ohrstrom/faad2-wasm)
-- This fork: [Ecliptia/faad2-wasm](https://github.com/Ecliptia/faad2-wasm)
-- Enhancements: Windows build support, Node.js auto-detection, improved documentation
+> **Base oficial travada:** [`knik0/faad2`](https://github.com/knik0/faad2) tag `2.11.4` (`e8e76f0a44db45aed773a3f62fe35a63c867a738`).
 
-## Features
+## Por que migrar do WASM?
 
-- ✅ AAC/AAC+ (HE-AAC, HE-AACv2) audio decoding via FAAD2
-- ✅ WebAssembly for high performance
-- ✅ Works in modern web browsers
-- ✅ Node.js support with automatic format detection
-- ✅ Support for ADTS and raw AAC streams
-- ✅ Automatic AudioSpecificConfig (ASC) extraction
-- ✅ Multiple output formats (Float32, Int16, planar)
-- ✅ Cross-platform build support (Linux, macOS, Windows)
-- ✅ Support for up to 8 channels (7.1 surround sound)
+| | `@ecliptia/faad2-wasm` (2.11.2) | `@ecliptia/faad2-native` (2.11.4) |
+|---|---|---|
+| Thread de execução | Event loop (JS) | Síncrono ou pool nativo próprio (`decodeAsync`) |
+| Taxas suportadas | 9 taxas (11.025/12/24 kHz viravam `0`) | Todas as taxas informadas pelo FAAD2 |
+| AAC-LC mono | Estouro da pilha de 64 KB do WASM no caminho de PS | Corrigido (stack nativa / 2 MB nas workers) e `ch=1` no FAAD2 2.11.4 |
+| Dependências de runtime | `mp4box` | Nenhuma (zero deps) |
+| HE-AAC v1 44.1 kHz (600 frames) | `248.3 µs/frame` (`4.027 f/s`) | `182.8 µs/frame` sync / **`81.1 µs/frame` (`12.330 f/s`)** em 4 decoders async |
 
-## Prerequisites
-
-### All Platforms
-- Git with submodules support
-- Python 3.6 or higher
-- Node.js 16+ (for Node.js usage)
-
-### Linux/macOS
-- Make
-- Bash
-- Standard build tools (gcc, etc.)
-
-### Windows
-- [Make for Windows](http://gnuwin32.sourceforge.net/packages/make.htm) OR use provided `build.bat` script
-- [Git for Windows](https://git-scm.com/download/win)
-- Python 3 (available via Microsoft Store or python.org)
-
-**Install Make on Windows:**
-```powershell
-# Using Chocolatey
-choco install make
-
-# Or download from GnuWin32
-# http://gnuwin32.sourceforge.net/packages/make.htm
-```
-
-## Setup
-
-### Linux/macOS
+## Instalação
 
 ```bash
-# Clone repository with submodules
-git clone --recursive https://github.com/ohrstrom/faad2-wasm.git
-cd faad2-wasm
-
-# Setup submodules and Emscripten SDK
-make setup-submodules
-make setup-emsdk
+npm install @ecliptia/faad2-native
 ```
 
-### Windows (using Make)
+O pacote carrega binários pré-compilados via [lib/load.cjs](lib/load.cjs) em `prebuilds/<platform>-<arch>[-musl]/faad2.node` (8 targets: `linux-x64`, `linux-x64-musl`, `linux-arm64`, `linux-arm64-musl`, `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`) e faz fallback automático para compilação local com `node-gyp rebuild` usando o código-fonte do FAAD2 2.11.4 já embutido no pacote npm.
 
-```powershell
-# Clone repository with submodules
-git clone --recursive https://github.com/ohrstrom/faad2-wasm.git
-cd faad2-wasm
+## Uso (drop-in do `@ecliptia/faad2-wasm`)
 
-# Use Windows Makefile
-make -f Makefile.win setup-submodules
-make -f Makefile.win setup-emsdk
-```
+```js
+import FAAD2NodeDecoder, { configureThreadPool } from '@ecliptia/faad2-native'
 
-### Windows (using build.bat - Recommended)
+// Opcional: configurar tamanho do pool global antes do primeiro decodeAsync()
+// (ou defina a variável de ambiente FAAD2_NATIVE_THREADS)
+configureThreadPool({ threads: 4 })
 
-```powershell
-# Clone repository with submodules
-git clone --recursive https://github.com/ohrstrom/faad2-wasm.git
-cd faad2-wasm
-
-# Use Windows batch script
-build.bat setup-submodules
-build.bat setup-emsdk
-
-# Or run both at once
-build.bat setup
-```
-
-## Build
-
-### Linux/macOS
-
-```bash
-# Apply necessary patches
-make patch-libfaad
-
-# Build for web
-make build
-
-# Build for Node.js (optional)
-make build-node
-```
-
-### Windows (using Make)
-
-```powershell
-# Apply patches
-make -f Makefile.win patch-libfaad
-
-# Build for web
-make -f Makefile.win build
-
-# Build for Node.js
-make -f Makefile.win build-node
-```
-
-### Windows (using build.bat - Recommended)
-
-```powershell
-# Apply patches
-build.bat patch-libfaad
-
-# Build for web
-build.bat build
-
-# Build for Node.js
-build.bat build-node
-```
-
-The compiled files will be placed in the `pkg/` directory:
-- `faad2_wasm.mjs` - JavaScript module
-- `faad2_wasm.wasm` - WebAssembly binary
-- `faad2_node_decoder.js` - Node.js decoder module
-
-## Troubleshooting Windows Build Issues
-
-### Issue: `'.' is not recognized as an internal or external command`
-
-**Cause:** The original Makefile uses bash-style commands (`./emsdk`) which don't work on Windows.
-
-**Solution:** Use the Windows-specific build files:
-```powershell
-# Use build.bat instead
-build.bat setup-emsdk
-
-# Or use the Windows Makefile
-make -f Makefile.win setup-emsdk
-```
-
-### Issue: `emsdk.bat` not found
-
-**Cause:** Emscripten SDK not properly initialized.
-
-**Solution:**
-```powershell
-cd emsdk
-emsdk.bat install 4.0.11
-emsdk.bat activate 4.0.11
-cd ..
-```
-
-### Issue: `patch` command not found
-
-**Cause:** Patch utility not installed on Windows.
-
-**Solution:**
-```powershell
-# Install via Chocolatey
-choco install patch
-
-# Or download from GnuWin32
-# http://gnuwin32.sourceforge.net/packages/patch.htm
-```
-
-### Issue: Build fails with emcc errors
-
-**Cause:** Emscripten environment not activated.
-
-**Solution:**
-```powershell
-cd emsdk
-call emsdk_env.bat
-cd ..
-# Then try building again
-```
-
-
-## Usage
-
-### Web Browser Usage
-
-#### Basic Example (Web Audio API)
-
-```javascript
-import Faad2Module from './pkg/faad2_wasm.mjs'
-
-const SAMPLE_RATE = {
-  1: 8000, 2: 16000, 3: 22050, 4: 32000,
-  5: 44100, 6: 48000, 7: 64000, 8: 88200, 9: 96000,
-}
-
-class FAAD2Decoder {
-  constructor({ output, error }) {
-    this.module = null
-    this.initialized = false
-    this.output = output
-    this.error = error
-  }
-
-  async configure({ codec, description }) {
-    const asc = new Uint8Array(description)
-
-    try {
-      if (!this.module) {
-        this.module = await Faad2Module()
-        console.debug('FAAD2: module loaded')
-      }
-
-      const ascPtr = this.module._malloc(asc.length)
-      this.module.HEAPU8.set(asc, ascPtr)
-
-      const result = this.module._init_decoder(ascPtr, asc.length)
-      this.module._free(ascPtr)
-
-      if (result < 0) {
-        throw new Error('Failed to initialize FAAD2 decoder')
-      }
-
-      this.initialized = true
-      console.debug('FAAD2Decoder: configured', codec)
-    } catch (err) {
-      this.error(new DOMException(err.message, 'InvalidStateError'))
-    }
-  }
-
-  async decode(chunk) {
-    if (!this.module || !this.initialized) {
-      throw new Error('Decoder not initialized')
-    }
-
-    const input = new Uint8Array(chunk.byteLength)
-    chunk.copyTo(input)
-
-    const inPtr = this.module._malloc(input.length + 64)
-    this.module.HEAPU8.set(input, inPtr)
-    this.module.HEAPU8.fill(0, inPtr + input.length, inPtr + input.length + 64)
-
-    const maxSamples = 2048 * 2 * 2
-    const outputSize = maxSamples * Float32Array.BYTES_PER_ELEMENT
-    const outPtr = this.module._malloc(outputSize)
-
-    const packed = this.module._decode_frame(inPtr, input.length, outPtr, outputSize)
-    this.module._free(inPtr)
-
-    if (packed <= 0) {
-      this.module._free(outPtr)
-      return
-    }
-
-    const samplerateIndex = (packed >>> 28) & 0xf
-    const numChannels = (packed >>> 24) & 0xf
-    const samples = packed & 0xffffff
-    const samplerate = SAMPLE_RATE[samplerateIndex] || 0
-
-    const numFrames = samples / numChannels
-    const planeSize = numFrames * Float32Array.BYTES_PER_ELEMENT
-
-    const raw = new Float32Array(this.module.HEAPU8.buffer, outPtr, samples)
-    const buffer = new ArrayBuffer(planeSize * numChannels)
-    const left = new Float32Array(buffer, 0, numFrames)
-    const right = new Float32Array(buffer, planeSize, numFrames)
-
-    for (let i = 0; i < numFrames; i++) {
-      left[i] = raw[i * 2]
-      right[i] = raw[i * 2 + 1]
-    }
-
-    this.module._free(outPtr)
-
-    const audioData = new AudioData({
-      format: 'f32-planar',
-      sampleRate: samplerate,
-      numberOfFrames: numFrames,
-      numberOfChannels: 2,
-      timestamp: chunk.timestamp,
-      data: buffer,
-      transfer: [buffer],
-    })
-
-    this.output(audioData)
-  }
-}
-
-export default FAAD2Decoder
-```
-
-### Node.js Usage
-
-#### Installation
-
-```bash
-npm install @ohrstrom/faad2-wasm
-```
-
-#### Basic Example with Auto-Detection
-
-```javascript
-import FAAD2NodeDecoder from '@ohrstrom/faad2-wasm/faad2_node_decoder.js'
-import { readFile } from 'fs/promises'
-
-const decoder = new FAAD2NodeDecoder()
+const decoder = new FAAD2NodeDecoder({ maxQueueSize: 256 })
 await decoder.ready
+await decoder.configure(firstAdtsFrame, true) // ou configure(asc, false)
 
-// Read AAC file (ADTS or raw)
-const aacData = await readFile('audio.aac')
+// Síncrono (compatível com @ecliptia/faad2-wasm)
+const f32 = decoder.decode(frame)        // { pcm: Float32Array, sampleRate, channels, samplesPerChannel } | null
+const i16 = decoder.decodeInt16(frame)   // { pcm: Int16Array, sampleRate, channels, samplesPerChannel } | null
+const pln = decoder.decodePlanar(frame)  // { channelData: Float32Array[], sampleRate, channels } | null
 
-// Auto-configure from first frame
-await decoder.configure(aacData, true) // true = auto-detect
-
-// Decode frame
-const result = decoder.decode(aacData)
-
-if (result) {
-  console.log('Sample Rate:', result.sampleRate)
-  console.log('Channels:', result.channels)
-  console.log('Samples per channel:', result.samplesPerChannel)
-  // result.pcm contains Float32Array with interleaved audio data
-}
+// Assíncrono em thread nativa (frame único ou lote FIFO)
+const one = await decoder.decodeAsync(frame)
+const batch = await decoder.decodeAsync(framesArray, { format: 'float32' }) // 'float32' | 'int16' | 'planar'
 
 decoder.destroy()
 ```
 
-#### Explicit ASC Configuration
+### Notas de comportamento
 
-```javascript
-import FAAD2NodeDecoder from '@ohrstrom/faad2-wasm/faad2_node_decoder.js'
+- **Frame 0 (priming do FAAD2):** em `faad2/libfaad/decoder.c`, para perfis diferentes de LD, o primeiro frame (`hDecoder->frame <= 1`) retorna `null` (`samples = 0`) por delay interno de overlap-add do MDCT.
+- **Significado de `null`:** sempre que `decode*()` ou `decodeAsync()` retornar `null`, consulte:
+  - `decoder.lastNullReason`: `'none'` | `'priming'` | `'error'` | `'destroyed'` | `'empty'`
+  - `decoder.lastErrorCode`: código retornado por `NeAACDecFrameInfo.error` (`0` se não foi erro)
+  - `decoder.lastErrorMessage`: mensagem de `NeAACDecGetErrorMessage(code)` (ou `null`)
+- **ADTS:** cabeçalhos ADTS (7 bytes, ou 9 com CRC) são removidos automaticamente antes do decode, seguidos por 64 bytes zerados.
+- **HE-AAC e taxas ≤ 24 kHz:** por padrão o FAAD2 faz upsampling implícito SBR 2× (ex.: `11025 → 22050`, `12000 → 24000`, `24000 → 48000`). Use sempre o `sampleRate` retornado em cada frame.
+- **`decodeInt16`:** faz clamp explícito em `[-1.0, 1.0]` (`NaN → 0`) **antes** da conversão em `double` e do cast `(int16_t)(sd * 32767.0)`, evitando UB e garantindo paridade bit-exata (`maxDiff = 0`).
+- **Sync durante async:** chamar `decode*()`, `configure()` ou `reset()` no mesmo decoder enquanto há `decodeAsync()` em andamento lança erro explícito.
+- **`destroy()` durante jobs:** nunca bloqueia e **nunca rejeita** Promises pendentes — resolve com `null` (ou array de `null`s em lote) para evitar `unhandledRejection`. A memória só é liberada após o término do job em voo.
+- **Backpressure:** cada decoder limita a fila assíncrona em `maxQueueSize` (default `256`). Ao exceder, `decodeAsync()` lança erro imediatamente.
+- **`worker_threads`:** a fila de concluídos e a TSFN são por ambiente N-API (`napi_set_instance_data`). O pool de threads é compartilhado no processo; encerrar um worker não encerra o pool.
+- **Event loop:** jobs pendentes seguram o processo vivo; decoders ociosos não.
+- **GC:** sem `destroy()`, o finalizer N-API libera o handle e buffers nativos quando o objeto é coletado.
 
-const decoder = new FAAD2NodeDecoder()
-await decoder.ready
+## Scripts de desenvolvimento
 
-// AudioSpecificConfig: AAC-LC, 44.1kHz, Stereo
-const asc = Buffer.from([0x12, 0x10])
-
-await decoder.configure(asc, false) // false = don't auto-detect
-
-// Now decode raw AAC frames
-const result = decoder.decode(rawAACFrame)
-```
-
-#### Stream Processing
-
-```javascript
-import FAAD2NodeDecoder from '@ohrstrom/faad2-wasm/faad2_node_decoder.js'
-import { createReadStream } from 'fs'
-
-const decoder = new FAAD2NodeDecoder()
-await decoder.ready
-
-const stream = createReadStream('audio.aac')
-let firstFrame = true
-
-stream.on('data', (chunk) => {
-  try {
-    if (firstFrame) {
-      decoder.configure(chunk, true)
-      firstFrame = false
-    }
-
-    const result = decoder.decode(chunk)
-    
-    if (result) {
-      // Process PCM data
-      console.log(`Decoded ${result.samplesPerChannel} samples`)
-    }
-  } catch (err) {
-    console.error('Decode error:', err)
-  }
-})
-```
-
-#### Different Output Formats
-
-```javascript
-// Float32 interleaved (default)
-const float32Result = decoder.decode(aacFrame)
-// float32Result.pcm is Float32Array: [L, R, L, R, ...]
-
-// Int16 interleaved (for most audio libraries)
-const int16Result = decoder.decodeInt16(aacFrame)
-// int16Result.pcm is Int16Array: [L, R, L, R, ...]
-
-// Planar format (separate channels)
-const planarResult = decoder.decodePlanar(aacFrame)
-// planarResult.channelData[0] = left channel (Float32Array)
-// planarResult.channelData[1] = right channel (Float32Array)
-```
-
-## Node.js API Reference
-
-### `new FAAD2NodeDecoder()`
-
-Creates a new decoder instance.
-
-```javascript
-const decoder = new FAAD2NodeDecoder()
-await decoder.ready // Wait for WASM initialization
-```
-
-### `decoder.configure(ascOrFirstFrame, autoDetect = true)`
-
-Configures the decoder with AudioSpecificConfig.
-
-**Parameters:**
-- `ascOrFirstFrame` (Buffer): 2-byte ASC OR complete AAC frame with ADTS header
-- `autoDetect` (boolean): If `true`, automatically extracts ASC from ADTS frame
-
-**Auto-Detection Features:**
-- Detects ADTS frames (syncword 0xFFF)
-- Extracts audio profile, sample rate, and channel configuration
-- Automatically strips ADTS headers during decoding
-
-```javascript
-// Auto-detect from ADTS frame
-await decoder.configure(adtsFrame, true)
-
-// Use explicit ASC
-await decoder.configure(Buffer.from([0x12, 0x10]), false)
-```
-
-### `decoder.decode(frameData)`
-
-Decodes AAC frame to PCM Float32.
-
-**Returns:**
-```javascript
-{
-  pcm: Float32Array,        // Interleaved PCM (-1.0 to 1.0)
-  sampleRate: number,       // Sample rate in Hz
-  channels: number,         // Number of channels
-  samplesPerChannel: number // Samples per channel
-}
-```
-
-### `decoder.decodeInt16(frameData)`
-
-Decodes AAC frame to PCM Int16.
-
-**Returns:**
-```javascript
-{
-  pcm: Int16Array,          // Interleaved PCM (-32768 to 32767)
-  sampleRate: number,
-  channels: number,
-  samplesPerChannel: number
-}
-```
-
-### `decoder.decodePlanar(frameData)`
-
-Decodes AAC frame to planar format (separate channels).
-
-**Returns:**
-```javascript
-{
-  channelData: Float32Array[], // Array of channels [left, right]
-  sampleRate: number,
-  channels: number
-}
-```
-
-### `decoder.reset()`
-
-Resets decoder state.
-
-### `decoder.destroy()`
-
-Releases decoder resources.
-
-## AudioSpecificConfig (ASC)
-
-The ASC is a 2-byte configuration that defines:
-- Audio Object Type (profile)
-- Sampling Frequency Index
-- Channel Configuration
-
-**Example - AAC-LC, 44.1kHz, Stereo:**
-```
-0x12 0x10
-```
-
-**Decoding:**
-```
-Byte 0: 0x12 = 0001 0010
-        ^^^^^ Audio Object Type = 2 (AAC-LC)
-             ^^^ Sample Freq Index (part 1) = 4
-
-Byte 1: 0x10 = 0001 0000
-        ^ Sample Freq Index (part 2) = 4 (44100 Hz)
-         ^^^ Channel Config = 2 (Stereo)
-```
-
-## Supported Sample Rates
-
-| Index | Sample Rate |
-|-------|-------------|
-| 1     | 8000 Hz     |
-| 2     | 16000 Hz    |
-| 3     | 22050 Hz    |
-| 4     | 32000 Hz    |
-| 5     | 44100 Hz    |
-| 6     | 48000 Hz    |
-| 7     | 64000 Hz    |
-| 8     | 88200 Hz    |
-| 9     | 96000 Hz    |
-
-## Supported Audio Formats
-
-### Audio Codecs
-- **AAC-LC** (Low Complexity) - Standard AAC
-- **HE-AAC** (High Efficiency AAC / AAC+) - For lower bitrates
-- **HE-AACv2** (High Efficiency AAC version 2 / AAC+ v2) - Enhanced low bitrate
-- **AAC Main Profile**
-- **AAC SSR** (Scalable Sample Rate)
-- **AAC LTP** (Long Term Prediction)
-
-### Container Formats
-- **ADTS** streams (automatic header detection/removal)
-- **Raw AAC** streams (requires AudioSpecificConfig)
-- **MP4/M4A** containers (extract AAC frames first)
-
-### Channel Configurations
-FAAD2 supports various channel configurations:
-- **Mono** (1.0)
-- **Stereo** (2.0) 
-- **3.0** (Front: L, C, R)
-- **4.0** (Front: L, C, R + Back: C)
-- **5.0** (Front: L, C, R + Back: L, R)
-- **5.1** (Front: L, C, R + Back: L, R + LFE)
-- **7.1** (Front: L, C, R + Side: L, R + Back: L, R + LFE)
-
-**Note:** The current Node.js implementation in this fork is optimized for stereo output (2 channels). Multi-channel audio will be downmixed to stereo. For full multi-channel support, use the web version or extend the Node.js decoder.
-
-## Complete Example - AAC to WAV Conversion
-
-```javascript
-import FAAD2NodeDecoder from '@ohrstrom/faad2-wasm/faad2_node_decoder.js'
-import { readFile, writeFile } from 'fs/promises'
-
-async function aacToWav(inputPath, outputPath) {
-  const decoder = new FAAD2NodeDecoder()
-  await decoder.ready
-  
-  const aacData = await readFile(inputPath)
-  await decoder.configure(aacData, true)
-  
-  const result = decoder.decodeInt16(aacData)
-  
-  if (!result) {
-    throw new Error('Failed to decode AAC')
-  }
-  
-  console.log(`Decoded: ${result.sampleRate}Hz, ${result.channels}ch`)
-  
-  // Create WAV header
-  const wavHeader = createWavHeader(
-    result.pcm.length * 2,
-    result.sampleRate,
-    result.channels,
-    16
-  )
-  
-  const wavData = Buffer.concat([
-    wavHeader,
-    Buffer.from(result.pcm.buffer)
-  ])
-  
-  await writeFile(outputPath, wavData)
-  console.log(`Saved to ${outputPath}`)
-  
-  decoder.destroy()
-}
-
-function createWavHeader(dataSize, sampleRate, channels, bitsPerSample) {
-  const header = Buffer.alloc(44)
-  const byteRate = sampleRate * channels * (bitsPerSample / 8)
-  const blockAlign = channels * (bitsPerSample / 8)
-  
-  header.write('RIFF', 0)
-  header.writeUInt32LE(36 + dataSize, 4)
-  header.write('WAVE', 8)
-  header.write('fmt ', 12)
-  header.writeUInt32LE(16, 16)
-  header.writeUInt16LE(1, 20) // PCM
-  header.writeUInt16LE(channels, 22)
-  header.writeUInt32LE(sampleRate, 24)
-  header.writeUInt32LE(byteRate, 28)
-  header.writeUInt16LE(blockAlign, 32)
-  header.writeUInt16LE(bitsPerSample, 34)
-  header.write('data', 36)
-  header.writeUInt32LE(dataSize, 40)
-  
-  return header
-}
-
-// Usage
-aacToWav('input.aac', 'output.wav')
-  .then(() => console.log('Conversion complete!'))
-  .catch(err => console.error('Error:', err))
-```
-
-## Build Targets
-
-### All Platforms
-
-- `setup-submodules` - Initialize Git submodules (faad2, emsdk)
-- `setup-emsdk` - Install and activate Emscripten SDK
-- `setup` - Run both setup targets
-- `patch-libfaad` - Apply patches to FAAD2 library
-- `ensure-headers` - Copy required header files
-- `build` - Build WASM module for web browsers
-- `build-node` - Build WASM module for Node.js (optional)
-- `clean` - Remove built files
-- `help` - Show available targets
-
-### Build Commands by Platform
-
-**Linux/macOS:**
 ```bash
-make [target]
+npm run build         # gera faad.h e compila via node-gyp
+npm run build:asan    # build com AddressSanitizer (Linux/macOS)
+npm run build:tsan    # build com ThreadSanitizer (Linux/macOS)
+npm run test:sync     # paridade vs WASM, taxas especiais e segurança/isolamento
+npm run test:async    # decodeAsync, FIFO, backpressure, destroy, worker_threads
+npm run test:worker-stress  # 100x worker.terminate() com jobs em voo
+npm run test:memory         # estabilidade de RSS com e sem destroy()
+npm run test:stress   # carga concorrente para ASan/TSan
+npm run bench         # benchmark WASM vs native sync vs native async
 ```
 
-**Windows (Make):**
-```powershell
-make -f Makefile.win [target]
-```
+## Status de validação
 
-**Windows (Batch):**
-```powershell
-build.bat [target]
-```
+- **Validado no CI (`.github/workflows/prebuild.yml`):** **ASan** (incluindo `100× worker.terminate`), **TSan** (harness C puro + testes do addon Node via `setarch -R`), fixtures reais `fdkaac` de **HE-AAC v1/v2**, geração dos **8 prebuilds** (`linux-x64`, `linux-x64-musl`, `linux-arm64`, `linux-arm64-musl`, `win32-x64`, `win32-arm64`, `darwin-x64`, `darwin-arm64`), `pack` e **instalação limpa sem compilador** (Node 20/22/24 em Debian/Alpine, Windows x64/arm64 e macOS x64).
+- **Validado localmente (Windows x64, Node v26.13.0, MSVC VS 2026 BuildTools):** paridade bit-exata (`0.0`) em AAC-LC 44.1/48 kHz estéreo, HE-AAC v1 44.1/48 kHz estéreo, ADTS 9B com CRC, `decodeInt16` (`maxDiff=0`), `decodePlanar`, isolamento mono/corrompido/truncado, taxas 11.025/12/24 kHz, `decodeAsync`, `worker_threads` (incluindo `terminate()` mid-flight) e estabilidade de memória.
 
-## Package Information
+## Licença
 
-### Files Included
+Este pacote é distribuído sob **AGPL-3.0-or-later**, mantendo os avisos de copyright de Jonas Ohrstrom, Ecliptia e M. Bakker / Nero AG.
 
-- `faad2_wasm.mjs` - JavaScript/WASM module (ES6)
-- `faad2_wasm.wasm` - WebAssembly binary
-- `faad2_decoder.js` - Web Audio API decoder class
-- `faad2_node_decoder.js` - Node.js decoder with auto-detection
-
-### NPM Package
-
-```json
-{
-  "name": "@ecliptia/faad2-wasm",
-  "version": "2.11.2",
-  "type": "module",
-  "main": "faad2_wasm.mjs"
-}
-```
-
-**Note:** This is a fork of [@ohrstrom/faad2-wasm](https://www.npmjs.com/package/@ohrstrom/faad2-wasm) with Windows build support and Node.js enhancements.
-
-## Performance
-
-- **Decoding Speed:** Real-time or faster on modern hardware
-- **Memory Usage:** ~1-2MB for decoder + audio buffers
-- **Latency:** Low (frame-by-frame decoding)
-- **WASM Optimization:** -O3 (maximum optimization)
-- **Supported Sample Rates:** 8kHz to 96kHz
-- **Supported Channels:** Up to 8 channels (7.1)
-
-## Technical Limitations
-
-### Current Implementation
-
-The C wrapper (`src/faad2_wasm.c`) uses these settings:
-- Output format: `FAAD_FMT_FLOAT` (32-bit float)
-- Default sample rate: 48000 Hz
-- Maximum frame size: 2048 samples per channel
-
-### Node.js Decoder Specifics
-
-The Node.js decoder (`faad2_node_decoder.js`) currently:
-- Processes stereo output (2 channels)
-- Multi-channel audio is handled by FAAD2 but decoded output focuses on stereo
-- Maximum buffer: 2048 frames × 2 channels
-
-**Why these "limitations"?**
-These are not hard limitations of FAAD2 itself, but implementation choices for optimization:
-1. **Stereo focus:** Most streaming audio is stereo, optimizing for the common case
-2. **Buffer size:** 2048 samples is sufficient for most AAC frames
-3. **Float32 output:** Provides best precision for further processing
-
-### Extending the Decoder
-
-To support more channels or different configurations:
-
-1. **Modify the C wrapper** (`src/faad2_wasm.c`):
-   ```c
-   // Change output format if needed
-   config->outputFormat = FAAD_FMT_FLOAT; // or FAAD_FMT_16BIT
-   
-   // Adjust default sample rate
-   config->defSampleRate = 48000;
-   ```
-
-2. **Update the Node.js decoder** (`pkg/faad2_node_decoder.js`):
-   ```javascript
-   // Increase buffer size for more channels
-   const maxFrames = 2048 * 2
-   const maxChannels = 8 // Support up to 7.1
-   ```
-
-3. **Rebuild:**
-   ```bash
-   ./build.bat build-node
-   ```
-
-### FAAD2 Core Capabilities
-
-FAAD2 library itself supports:
-- ✅ All AAC profiles (LC, Main, SSR, LTP)
-- ✅ HE-AAC (SBR - Spectral Band Replication)
-- ✅ HE-AACv2 (PS - Parametric Stereo)
-- ✅ Up to 8 channels
-- ✅ Sample rates from 8kHz to 96kHz
-- ✅ Multiple output formats (16-bit, 24-bit, 32-bit, float, double)
-
-
-## License
-
-LGPL-3.0-or-later
-
-## Copyrights FAAD2
-
-```text
-For FAAD2 the following license applies:
-
-******************************************************************************
-** FAAD2 - Freeware Advanced Audio (AAC) Decoder including SBR decoding
-** Copyright (C) 2003-2005 M. Bakker, Nero AG, http://www.nero.com
-**
-** This program is free software; you can redistribute it and/or modify
-** it under the terms of the GNU General Public License as published by
-** the Free Software Foundation; either version 2 of the License, or
-** (at your option) any later version.
-**
-** This program is distributed in the hope that it will be useful,
-** but WITHOUT ANY WARRANTY; without even the implied warranty of
-** MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-** GNU General Public License for more details.
-**
-** You should have received a copy of the GNU General Public License
-** along with this program; if not, write to the Free Software
-** Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
-**
-** Any non-GPL usage of this software or parts of this software is strictly
-** forbidden.
-**
-** The "appropriate copyright message" mentioned in section 2c of the GPLv2
-** must read: "Code from FAAD2 is copyright (c) Nero AG, www.nero.com"
-**
-** Commercial non-GPL licensing of this software is possible.
-** For more info contact Nero AG through Mpeg4AAClicense@nero.com.
-******************************************************************************
-
-Please note that the use of this software may require the payment of
-patent royalties. You need to consider this issue before you start
-building derivative works. We are not warranting or indemnifying you in
-any way for patent royalities! YOU ARE SOLELY RESPONSIBLE FOR YOUR OWN
-ACTIONS!
-```
-
-## References
-
-- [Original Project - ohrstrom/faad2-wasm](https://github.com/ohrstrom/faad2-wasm)
-- [This Fork - Ecliptia/faad2-wasm](https://github.com/Ecliptia/faad2-wasm)
-- [FAAD2 GitHub Repository](https://github.com/knik0/faad2)
-- [FAAD2 License](https://github.com/knik0/faad2/blob/master/COPYING)
-- [Emscripten Documentation](https://emscripten.org/)
-- [WebAssembly](https://webassembly.org/)
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request to [Ecliptia/faad2-wasm](https://github.com/Ecliptia/faad2-wasm).
-
-## Credits
-
-- Original FAAD2 by M. Bakker and Nero AG
-- Original WebAssembly bindings by Jonas Ohrstrom ([@ohrstrom](https://github.com/ohrstrom))
-- Windows compatibility and Node.js enhancements by Ecliptia team
-
-## Changelog
-
-### v2.11.2-ecliptia.1 (This Fork)
-- ✅ Added Windows build support (`build.bat`, `Makefile.win`)
-- ✅ Added Node.js decoder with auto-detection (`faad2_node_decoder.js`)
-- ✅ Added comprehensive documentation
-- ✅ Fixed Windows compilation issues
-- ✅ Added ADTS header auto-detection
-- ✅ Added multiple output formats (Float32, Int16, Planar)
-- ✅ Added stream processing examples
-
-### v2.11.2 (Original)
-- Based on FAAD2 v2.11.2
-- WebAssembly bindings for browsers
-- Basic decoder implementation
+- **FAAD2** é licenciado sob **GPL-2.0-or-later**.
+- Aviso obrigatório (seção 2c da GPLv2): **Code from FAAD2 is copyright (c) Nero AG, www.nero.com**
+- Veja [LICENSE](LICENSE) e `faad2/COPYING` para os termos completos e obrigações ao distribuir (incluir textos de licença, disponibilizar código-fonte correspondente e obrigação AGPL-3.0 para serviços de rede modificados).

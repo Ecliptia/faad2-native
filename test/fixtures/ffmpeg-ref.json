@@ -1,0 +1,10 @@
+{
+  "heaac_v1_44100_mono.aac": { "rms": 0.081707, "duration": 2.321995, "samples": 102400 },
+  "heaac_v2_44100_stereo.aac": { "rms": 0.057043, "duration": 1.207438, "samples": 106496 },
+  "heaac_v2_48000_stereo.aac": { "rms": 0.058102, "duration": 1.152, "samples": 110592 },
+  "lc_44100_mono.aac": { "rms": 0.086237, "duration": 1.044898, "samples": 46080 },
+  "lc_48000_mono.aac": { "rms": 0.087305, "duration": 1.024, "samples": 49152 },
+  "lc_11025_stereo.aac": { "rms": 0.059063, "duration": 1.114558, "samples": 24576 },
+  "lc_12000_stereo.aac": { "rms": 0.059342, "duration": 1.109333, "samples": 26624 },
+  "lc_24000_stereo.aac": { "rms": 0.060453, "duration": 1.066667, "samples": 51200 }
+}
