@@ -2,6 +2,11 @@
 .vscode
 .DS_Store
 
+node_modules/
+build/
+prebuilds/
+*.tgz
+
 pkg/faad2_wasm.*
 
 __local__*

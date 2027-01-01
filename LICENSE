@@ -1,6 +1,6 @@
-FAAD2 WASM Bindings
+FAAD2 Native (N-API) Bindings
 Copyright (C) 2025  Jonas Ohrstrom (original)
-Copyright (C) 2025  Ecliptia (modifications and enhancements)
+Copyright (C) 2025-2026  Ecliptia (modifications, enhancements, and N-API port)
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU Affero General Public License as published
@@ -17,16 +17,17 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ---
 
-This is a fork of the original faad2-wasm project by Jonas Ohrstrom.
+This project derives from faad2-wasm by Jonas Ohrstrom and Ecliptia.
 Original project: https://github.com/ohrstrom/faad2-wasm
+Fork source: https://github.com/Ecliptia/faad2-wasm
 
-Modifications in this fork include:
-- Windows build support (build.bat, Makefile.win)
-- Node.js decoder with automatic format detection
+Modifications include:
+- Native C N-API addon port (@ecliptia/faad2-native)
+- Updated bundled FAAD2 source to 2.11.4
+- Cross-platform node-gyp build and prebuild support
 - ADTS header auto-detection and removal
 - Multiple output formats (Float32, Int16, Planar)
-- Enhanced documentation
-- Stream processing examples
+- Enhanced documentation and test suite
 
 ---
 
@@ -61,4 +62,3 @@ For FAAD2 the following license applies:
 ******************************************************************************
 
 Code from FAAD2 is copyright (c) Nero AG, www.nero.com
-
