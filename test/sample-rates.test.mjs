@@ -8,6 +8,26 @@ import FAAD2NativeDecoder from '../lib/index.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const fixturesDir = join(__dirname, 'fixtures')
+const ffmpegRef = JSON.parse(readFileSync(join(fixturesDir, 'ffmpeg-ref.json'), 'utf8'))
+
+function getFfmpegRef(file, filePath, rate, channels) {
+  if (process.env.FAAD2_USE_REF_JSON !== '1') {
+    try {
+      const ffPcmBuf = execFileSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', filePath, '-f', 'f32le', '-acodec', 'pcm_f32le', '-'],
+        { maxBuffer: 16 * 1024 * 1024 }
+      )
+      const ffTotalSamplesPerCh = ffPcmBuf.length / (4 * channels)
+      return { duration: ffTotalSamplesPerCh / rate }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err
+    }
+  }
+  const ref = ffmpegRef[file]
+  assert.ok(ref, `Missing precomputed ffmpeg reference for ${file}`)
+  return ref
+}
 
 function parseAllADTSFrames(data) {
   const frames = []
@@ -209,13 +229,7 @@ for (const item of SPECIAL_RATES) {
     const frames = parseAllADTSFrames(data)
     assert.ok(frames.length > 2)
 
-    const ffPcmBuf = execFileSync(
-      'ffmpeg',
-      ['-v', 'error', '-i', filePath, '-f', 'f32le', '-acodec', 'pcm_f32le', '-'],
-      { maxBuffer: 16 * 1024 * 1024 }
-    )
-    const ffTotalSamplesPerCh = ffPcmBuf.length / (4 * item.expectedChannels)
-    const ffDuration = ffTotalSamplesPerCh / item.coreRate
+    const { duration: ffDuration } = getFfmpegRef(item.file, filePath, item.coreRate, item.expectedChannels)
 
     const dec = new FAAD2NativeDecoder()
     await dec.configure(frames[0])

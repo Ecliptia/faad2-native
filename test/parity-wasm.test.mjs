@@ -9,6 +9,32 @@ import FAAD2WasmDecoder from './reference-wasm/faad2_node_decoder.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const fixturesDir = join(__dirname, 'fixtures')
+const ffmpegRef = JSON.parse(readFileSync(join(fixturesDir, 'ffmpeg-ref.json'), 'utf8'))
+
+function getFfmpegRef(file, filePath, rate, channels) {
+  if (process.env.FAAD2_USE_REF_JSON !== '1') {
+    try {
+      const ffPcmBuf = execFileSync(
+        'ffmpeg',
+        ['-v', 'error', '-i', filePath, '-f', 'f32le', '-acodec', 'pcm_f32le', '-'],
+        { maxBuffer: 16 * 1024 * 1024 }
+      )
+      const ffPcm = new Float32Array(
+        ffPcmBuf.buffer,
+        ffPcmBuf.byteOffset,
+        Math.floor(ffPcmBuf.byteLength / 4)
+      )
+      const rms = Math.sqrt(ffPcm.reduce((s, v) => s + v * v, 0) / ffPcm.length)
+      const duration = (ffPcmBuf.byteLength / (4 * channels)) / rate
+      return { rms, duration, samples: ffPcm.length }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err
+    }
+  }
+  const ref = ffmpegRef[file]
+  assert.ok(ref, `Missing precomputed ffmpeg reference for ${file}`)
+  return ref
+}
 
 function parseADTSFrames(data, maxFrames = 60) {
   const frames = []
@@ -261,16 +287,8 @@ for (const fx of PS_FIXTURES) {
     const frames = parseADTSFrames(data, 200)
     assert.ok(frames.length > 5)
 
-    const ffPcmBuf = execFileSync(
-      'ffmpeg',
-      ['-v', 'error', '-i', filePath, '-f', 'f32le', '-acodec', 'pcm_f32le', '-'],
-      { maxBuffer: 16 * 1024 * 1024 }
-    )
-    const ffPcm = new Float32Array(
-      ffPcmBuf.buffer,
-      ffPcmBuf.byteOffset,
-      Math.floor(ffPcmBuf.byteLength / 4)
-    )
+    const ref = getFfmpegRef(fx.file, filePath, fx.expectedRate, fx.expectedChannels)
+    const ffRms = ref.rms
 
     const dec = new FAAD2NativeDecoder()
     try {
@@ -299,7 +317,6 @@ for (const fx of PS_FIXTURES) {
       }
 
       const nativeRms = Math.sqrt(nativePcm.reduce((s, v) => s + v * v, 0) / nativePcm.length)
-      const ffRms = Math.sqrt(ffPcm.reduce((s, v) => s + v * v, 0) / ffPcm.length)
       console.log(
         `  [heaac-ps-vs-ffmpeg] ${fx.name}: ${decodedFrames} frames, sr=${fx.expectedRate}, ch=${channels}, rms native=${nativeRms.toFixed(4)} vs ffmpeg=${ffRms.toFixed(4)}`
       )
@@ -322,16 +339,8 @@ for (const fx of MONO_FIXTURES) {
     const data = readFileSync(filePath)
     const frames = parseADTSFrames(data, 200)
 
-    const ffPcmBuf = execFileSync(
-      'ffmpeg',
-      ['-v', 'error', '-i', filePath, '-f', 'f32le', '-acodec', 'pcm_f32le', '-'],
-      { maxBuffer: 16 * 1024 * 1024 }
-    )
-    const ffPcm = new Float32Array(
-      ffPcmBuf.buffer,
-      ffPcmBuf.byteOffset,
-      Math.floor(ffPcmBuf.byteLength / 4)
-    )
+    const ref = getFfmpegRef(fx.file, filePath, fx.expectedRate, 1)
+    const ffRms = ref.rms
 
     const nativeDec = new FAAD2NativeDecoder()
     try {
@@ -357,8 +366,7 @@ for (const fx of MONO_FIXTURES) {
 
       // Verify signal RMS matches ffmpeg (allowing small encoder/priming offset)
       const nativeRms = Math.sqrt(nativePcm.reduce((s, v) => s + v * v, 0) / nativePcm.length)
-      const ffRms = Math.sqrt(ffPcm.reduce((s, v) => s + v * v, 0) / ffPcm.length)
-      const durationDiff = Math.abs(nativePcm.length / fx.expectedRate - ffPcm.length / fx.expectedRate)
+      const durationDiff = Math.abs(nativePcm.length / fx.expectedRate - ref.samples / fx.expectedRate)
       console.log(
         `  [mono-vs-ffmpeg] ${fx.name}: ${chunks.length} frames, ch=1, rms native=${nativeRms.toFixed(4)} vs ffmpeg=${ffRms.toFixed(4)}, durDiff=${durationDiff.toFixed(4)}s`
       )
