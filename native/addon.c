@@ -260,7 +260,7 @@ static napi_value js_decoder_reset(napi_env env, napi_callback_info info) {
   if (dec == NULL) return NULL;
 
   faad2_mutex_lock(&dec->lock);
-  if (dec->pending_async_jobs > 0 || dec->in_flight) {
+  if (dec->pending_async_jobs > 0) {
     faad2_mutex_unlock(&dec->lock);
     napi_throw_error(env, NULL, "Cannot call synchronous method while async decode is in progress");
     return NULL;

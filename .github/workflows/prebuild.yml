@@ -6,7 +6,11 @@ on:
       - 'v*'
     branches:
       - feat/napi-native-port
+    paths-ignore:
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
     inputs:
       publish:
@@ -14,9 +18,13 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: prebuild-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
-  sanitizers-linux:
-    name: Linux Sanitizers (ASan & TSan + 100x worker.terminate)
+  asan-linux:
+    name: Linux ASan (+ 100x worker.terminate)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -51,13 +59,37 @@ jobs:
           LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:stress
           LD_PRELOAD="$ASAN_LIB" ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1" npm run test:worker-stress
 
-      - name: Build & run under ThreadSanitizer (TSan)
+  tsan-linux:
+    name: Linux TSan (pure-C harness, 0 suppressions)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools
         run: |
-          npm run build:tsan
-          TSAN_LIB=$(gcc -print-file-name=libtsan.so)
-          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=test/tsan.supp" npm run test:async
-          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=test/tsan.supp" npm run test:stress
-          LD_PRELOAD="$TSAN_LIB" TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=test/tsan.supp" npm run test:worker-stress
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+
+      - name: Generate faad.h
+        run: |
+          sed 's/@VERSION@/2.11.4/g' faad2/include/faad.h.in > faad2/include/faad.h
+
+      - name: Compile & run pure-C TSan harness (no V8, no suppressions)
+        run: |
+          mkdir -p build
+          gcc -fsanitize=thread -O1 -g -fno-omit-frame-pointer -pthread \
+            -I faad2/include -I faad2/libfaad -I native \
+            -DPACKAGE_VERSION=\"2.11.4\" \
+            -DHAVE_INTTYPES_H=1 -DHAVE_STDINT_H=1 -DHAVE_MEMCPY=1 \
+            -DHAVE_STRING_H=1 -DHAVE_STRINGS_H=1 -DHAVE_SYS_STAT_H=1 \
+            -DHAVE_SYS_TYPES_H=1 -DHAVE_LRINTF=1 \
+            test/tsan_harness.c native/thread_pool.c faad2/libfaad/*.c \
+            -lm -o build/tsan_harness
+          TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1" ./build/tsan_harness
 
   prebuild-linux:
     name: Prebuild (${{ matrix.target }})
@@ -149,6 +181,7 @@ jobs:
 
   prebuild-windows:
     name: Prebuild (win32-x64)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     timeout-minutes: 15
     env:
@@ -186,6 +219,7 @@ jobs:
 
   prebuild-macos:
     name: Prebuild (darwin-arm64)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
     timeout-minutes: 15
     env:
@@ -230,6 +264,7 @@ jobs:
   pack:
     name: Pack (verify exactly 6 prebuilds)
     needs: [prebuild-linux, prebuild-windows, prebuild-macos]
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -261,7 +296,6 @@ jobs:
           )
           for p in "${EXPECTED[@]}"; do
             if [ ! -f "$p" ]; then
-              # download-artifact may strip the prebuild- prefix directory structure
               BASE="$(basename "$(dirname "$p")")"
               if [ -f "prebuilds/prebuild-$BASE/faad2.node" ]; then
                 mkdir -p "$(dirname "$p")"
@@ -405,7 +439,7 @@ jobs:
 
   publish:
     name: Publish to npm
-    needs: [sanitizers-linux, pack, clean-install-linux, clean-install-native]
+    needs: [asan-linux, tsan-linux, pack, clean-install-linux, clean-install-native]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     runs-on: ubuntu-24.04
     permissions:

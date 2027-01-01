@@ -87,6 +87,20 @@ test('regression: AAC-LC mono 24kHz ASC 13 08 56 E5 00 (236 raw packets, sync + 
     asyncDec.destroy()
   }
   console.log('  [regression] 24kHz mono ASC 13 08 56 E5 00: 235 audio + 1 priming, 24000 Hz, ch=1, 0 errors')
+
+  // Also verify autoDetect=true preserves >2-byte non-ADTS ASC instead of truncating to 2 bytes
+  const autoDec = new FAAD2NativeDecoder()
+  try {
+    await autoDec.configure(asc5, true)
+    assert.equal(autoDec.decode(rawFrames[0]), null)
+    const r = autoDec.decode(rawFrames[1])
+    assert.ok(r !== null)
+    assert.equal(r.sampleRate, 24000)
+    assert.equal(r.channels, 1)
+    assert.equal(r.samplesPerChannel, 1024)
+  } finally {
+    autoDec.destroy()
+  }
 })
 
 // Expected implicit SBR behavior with 2-byte ASC (13 08, without trailing 56 E5 00)

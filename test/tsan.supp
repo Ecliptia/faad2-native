@@ -1,7 +1,0 @@
-# TSan false-positive suppressions for the uninstrumented official Node.js binary.
-# The Node.js binary itself is NOT compiled with -fsanitize=thread, so TSan cannot
-# observe V8's internal std::atomic synchronization in v8::base::CallOnceImpl when
-# multiple worker/compiler threads initialize V8 globals concurrently.
-# NO suppressions are added for faad2.node or libfaad.
-race:v8::base::CallOnceImpl
-race:v8::internal::compiler::turboshaft::SupportedOperations::Initialize

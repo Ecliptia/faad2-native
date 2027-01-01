@@ -117,7 +117,7 @@
           {
             "msvs_settings": {
               "VCCLCompilerTool": {
-                "Optimization": 3,
+                "Optimization": 2,
                 "AdditionalOptions": [
                   "/wd4244",
                   "/wd4267",

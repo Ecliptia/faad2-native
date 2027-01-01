@@ -145,7 +145,7 @@ napi_status faad2_decoder_configure_js(
   bool auto_detect
 ) {
   faad2_mutex_lock(&dec->lock);
-  bool busy = (dec->pending_async_jobs > 0 || dec->in_flight);
+  bool busy = dec->pending_async_jobs > 0;
   if (busy) {
     faad2_mutex_unlock(&dec->lock);
     napi_throw_error(env, NULL, "Cannot call synchronous method while async decode is in progress");
@@ -158,7 +158,8 @@ napi_status faad2_decoder_configure_js(
   const uint8_t *asc_ptr = data;
   size_t asc_len = len;
 
-  if (auto_detect && len > 2) {
+  bool is_adts = len >= 7 && data[0] == 0xFF && (data[1] & 0xF0) == 0xF0;
+  if (auto_detect && is_adts) {
     if (!faad2_extract_asc(data, len, asc_buf)) {
       faad2_mutex_unlock(&dec->lock);
       napi_throw_error(env, NULL, "Unable to extract AudioSpecificConfig");
@@ -330,7 +331,7 @@ napi_value faad2_decoder_decode_sync_js(
     napi_throw_error(env, NULL, "Decoder not initialized. Call configure() first.");
     return NULL;
   }
-  if (dec->pending_async_jobs > 0 || dec->in_flight) {
+  if (dec->pending_async_jobs > 0) {
     faad2_mutex_unlock(&dec->lock);
     napi_throw_error(env, NULL, "Cannot call synchronous method while async decode is in progress");
     return NULL;

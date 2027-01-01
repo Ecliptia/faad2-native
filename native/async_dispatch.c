@@ -304,7 +304,6 @@ static void tsfn_call_js(napi_env env, napi_value js_cb, void *context, void *da
 }
 
 void faad2_env_state_complete_job(Faad2EnvState *state, Faad2AsyncJob *job) {
-  bool schedule = false;
   bool discarded = false;
 
   faad2_mutex_lock(&state->lock);
@@ -319,9 +318,9 @@ void faad2_env_state_complete_job(Faad2EnvState *state, Faad2AsyncJob *job) {
       state->completed_head = job;
       state->completed_tail = job;
     }
-    if (!state->notify_scheduled) {
-      state->notify_scheduled = true;
-      schedule = true;
+    if (!state->notify_scheduled && state->tsfn != NULL) {
+      state->notify_scheduled =
+        napi_call_threadsafe_function(state->tsfn, NULL, napi_tsfn_nonblocking) == napi_ok;
     }
   }
   faad2_mutex_unlock(&state->lock);
@@ -343,16 +342,6 @@ void faad2_env_state_complete_job(Faad2EnvState *state, Faad2AsyncJob *job) {
     faad2_async_job_free(job);
     faad2_env_state_unref(state);
     return;
-  }
-
-  if (schedule && state->tsfn != NULL) {
-    napi_status st = napi_call_threadsafe_function(state->tsfn, NULL, napi_tsfn_nonblocking);
-    if (st != napi_ok) {
-      /* Env is likely shutting down / aborting TSFN. */
-      faad2_mutex_lock(&state->lock);
-      state->notify_scheduled = false;
-      faad2_mutex_unlock(&state->lock);
-    }
   }
 }
 
