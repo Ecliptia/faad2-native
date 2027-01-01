@@ -275,7 +275,7 @@ jobs:
   prebuild-macos:
     name: Prebuild (darwin-arm64)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 15
     env:
       CI: 'true'
@@ -421,7 +421,8 @@ jobs:
                 else
                   npm install /pkg/package.tgz
                 fi
-                node /smoke-test.mjs /fixtures
+                cp /smoke-test.mjs ./smoke-test.mjs
+                node ./smoke-test.mjs /fixtures
                 echo "OK ($MODE)"
                 rm -rf "$DIR"
               done
@@ -435,7 +436,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-14]
     steps:
       - name: Checkout (fixtures + smoke-test only)
         uses: actions/checkout@v4
@@ -467,14 +468,15 @@ jobs:
             } else {
               npm install $pkg
             }
-            node $smoke $fixtures
+            Copy-Item $smoke .\smoke-test.mjs
+            node .\smoke-test.mjs $fixtures
             Pop-Location
             Remove-Item -Recurse -Force $tmp
             Write-Host "OK ($mode)"
           }
 
       - name: Install (normal and --ignore-scripts) and verify PCM (macOS)
-        if: matrix.os == 'macos-latest'
+        if: matrix.os == 'macos-14'
         run: |
           PKG="$PWD/dist/package.tgz"
           FIXTURES="$PWD/test/fixtures"
@@ -488,7 +490,8 @@ jobs:
             else
               npm install "$PKG"
             fi
-            node "$SMOKE" "$FIXTURES"
+            cp "$SMOKE" ./smoke-test.mjs
+            node ./smoke-test.mjs "$FIXTURES"
             echo "OK ($MODE)"
             rm -rf "$DIR"
           done
